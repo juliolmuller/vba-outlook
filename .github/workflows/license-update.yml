@@ -1,0 +1,76 @@
+name: Update License Years
+
+on:
+  schedule:
+    - cron: '0 15 1 1 *' # Run every year on January 1st at 15:00 UTC
+  workflow_dispatch: # Allow manual triggering
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update-license-years:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: year
+        run: echo "current=$(date +%Y)" >> "$GITHUB_OUTPUT"
+
+      - id: update
+        env:
+          CURRENT_YEAR: ${{ steps.year.outputs.current }}
+        run: |
+          LICENSES=()
+          while IFS= read -r license_path; do
+            if head -n 1 "$license_path" | grep -Fqx "MIT License"; then
+              LICENSES+=("$license_path")
+            fi
+          done < <(find . -type f -name "LICENSE" -not -path "*/node_modules/*" -not -path "./.git/*" | sort)
+
+          echo "📝 ${#LICENSES[@]} MIT license files found:"
+          printf '  - %s\n' "${LICENSES[@]}"
+
+          for file in "${LICENSES[@]}"; do
+            # Supported patterns:
+            #   - Copyright (c) YYYY Author
+            #   - Copyright (c) YYYY-YYYY Author
+            sed -i -E "s/Copyright \(c\) ([0-9]{4})(-[0-9]{4})? /Copyright (c) \1-${CURRENT_YEAR} /g" "$file"
+            sed -i -E "s/Copyright \(c\) ${CURRENT_YEAR}-${CURRENT_YEAR} /Copyright (c) ${CURRENT_YEAR} /g" "$file"
+            echo "✅ License \"$file\" updated to $CURRENT_YEAR"
+          done
+
+          if git diff --quiet; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "No changes detected in license files."
+          else
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            git diff --stat
+            {
+              echo "licenses_md<<EOF"
+              git diff --name-only | sed 's/^/- `/; s/$/`/'
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.update.outputs.has_changes == 'true'
+        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: 'chore: update license copyright year to ${{ steps.year.outputs.current }}'
+          base: ${{ github.event.repository.default_branch }}
+          branch: chore/update-license-year-${{ steps.year.outputs.current }}
+          title: 'Update license copyright year to ${{ steps.year.outputs.current }}'
+          body: |
+            ## 📅 Annual License Update
+
+            This PR automatically updates the copyright year coverage in MIT license files to **${{ steps.year.outputs.current }}**.
+
+            ### Updated Files
+            ${{ steps.update.outputs.licenses_md }}
+
+            ---
+            *This PR was automatically created by the license update workflow.*
